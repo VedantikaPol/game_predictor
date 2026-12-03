@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Percent Predictor Arena</title>
+    <style>
+      body { font-family: Arial, sans-serif; padding: 20px; background: #f5f8fa; }
+      input[type=number], input[type=text], select { padding: 5px; margin: 5px 0; }
+      button { padding: 8px 16px; background: #4CAF50; color: white; border: none; cursor: pointer; }
+      button:hover { background: #45a049; }
+      #numbers input, #players input { margin-right: 5px; margin-bottom: 10px; width: 60px; }
+      #players { margin-bottom: 20px; }
+    </style>
+</head>
+<body onload="createPlayerNameInputs()">
+
+<h1>🎯 Percent Predictor Arena</h1>
+
+<!-- SETUP SCREEN -->
+<div id="setup">
+    <h2>Game Setup</h2>
+
+    Number of Players:
+    <input type="number" id="numPlayers" value="3" min="1" oninput="createPlayerNameInputs()"><br><br>
+
+    <div id="playerNames"></div>
+
+    Number of Rounds (wins needed to win game):
+    <input type="number" id="numRounds" value="5" min="1"><br><br>
+
+    Number of Fields:
+    <input type="number" id="numFields" value="10" min="1"><br><br>
+
+    Difficulty:
+    <select id="difficulty">
+        <option value="60">Easy</option>
+        <option value="40">Moderate</option>
+        <option value="30">Hard</option>
+    </select>
+
+    <br><br>
+    <button onclick="startGame()">START GAME</button>
+</div>
+
+<!-- GAME SCREEN -->
+<div id="game" style="display:none;">
+    <h2 id="roundInfo"></h2>
+
+    <div id="numbers"></div>
+    <button onclick="autoFill()">AUTO FILL</button>
+
+    <h3>Player Guesses</h3>
+    <div id="players"></div>
+
+    <button onclick="calculate()">CALCULATE</button>
+
+    <h3 id="result"></h3>
+    <h3 id="scores"></h3>
+
+    <button onclick="nextRound()">NEXT ROUND</button>
+</div>
+
+<script>
+let numPlayers, numFields, rounds, currentRound = 1;
+let scores = [];
+let playerNames = [];
+
+// Create inputs for player names dynamically
+function createPlayerNameInputs() {
+    let container = document.getElementById("playerNames");
+    container.innerHTML = "";
+
+    let count = Number(document.getElementById("numPlayers").value);
+    for (let i = 0; i < count; i++) {
+        container.innerHTML += `
+            Player ${i + 1} Name: 
+            <input type="text" id="playerName${i}" placeholder="Enter name"><br>
+        `;
+    }
+}
+
+// Initialize the game start
+function startGame() {
+    numPlayers = Number(document.getElementById("numPlayers").value);
+    rounds = Number(document.getElementById("numRounds").value);
+    numFields = Number(document.getElementById("numFields").value);
+
+    if (numPlayers <= 0 || rounds <= 0 || numFields <= 0) {
+        alert("Please enter valid positive numbers!");
+        return;
+    }
+
+    scores = new Array(numPlayers).fill(0);
+    playerNames = [];
+    for (let i = 0; i < numPlayers; i++) {
+        let nameInput = document.getElementById(`playerName${i}`);
+        let name = nameInput ? nameInput.value.trim() : "";
+        playerNames.push(name || `Player ${i + 1}`);
+    }
+
+    document.getElementById("setup").style.display = "none";
+    document.getElementById("game").style.display = "block";
+
+    currentRound = 1;
+    createInputs();
+    updateRoundInfo();
+    updateScores();
+    document.getElementById("result").innerText = "";
+}
+
+// Create inputs for numbers and guesses
+function createInputs() {
+    let numbersDiv = document.getElementById("numbers");
+    let playersDiv = document.getElementById("players");
+
+    numbersDiv.innerHTML = "";
+    playersDiv.innerHTML = "";
+
+    for (let i = 0; i < numFields; i++) {
+        numbersDiv.innerHTML += `<input type="number" class="num" min="0" max="100">`;
+    }
+
+    for (let i = 0; i < numPlayers; i++) {
+        playersDiv.innerHTML += `
+            ${playerNames[i]}:
+            <input type="number" class="guess" min="0" max="100"><br>
+        `;
+    }
+}
+
+// Autofill numbers randomly
+function autoFill() {
+    document.querySelectorAll(".num").forEach(input => {
+        input.value = Math.floor(Math.random() * 100);
+    });
+}
+
+// Calculate round result and update scores
+async function calculate() {
+    let numbers = Array.from(document.querySelectorAll(".num")).map(i => Number(i.value));
+    let guesses = Array.from(document.querySelectorAll(".guess")).map(i => Number(i.value));
+
+    if (numbers.some(isNaN) || guesses.some(isNaN)) {
+        alert("Please fill all number and guess fields!");
+        return;
+    }
+
+    try {
+        let res = await fetch("http://127.0.0.1:5000/calculate", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                numbers: numbers,
+                guesses: guesses
+            })
+        });
+
+        let data = await res.json();
+
+        if (data.error) {
+            alert("Backend error: " + data.error);
+            return;
+        }
+
+        let percentage = data.percentage;
+
+        // Find closest guess
+        let closestIndex = 0;
+        let minDiff = Math.abs(guesses[0] - percentage);
+
+        for (let i = 1; i < guesses.length; i++) {
+            let diff = Math.abs(guesses[i] - percentage);
+            if (diff < minDiff) {
+                minDiff = diff;
+                closestIndex = i;
+            }
+        }
+
+        scores[closestIndex]++;
+
+        document.getElementById("result").innerText =
+            `Round Winner: ${playerNames[closestIndex]} | Percentage: ${percentage.toFixed(2)}`;
+
+        updateScores();
+
+        if (scores[closestIndex] >= rounds) {
+            document.getElementById("result").innerText += `\n🏆 FINAL WINNER: ${playerNames[closestIndex]}`;
+            disableGame();
+        }
+
+    } catch (e) {
+        alert("Backend not running! Start your server.");
+        console.error(e);
+    }
+}
+
+// Update score display
+function updateScores() {
+    let text = "Scores: ";
+    scores.forEach((score, i) => {
+        text += `${playerNames[i]}: ${score}   `;
+    });
+    document.getElementById("scores").innerText = text;
+}
+
+// Move to next round if no winner yet
+function nextRound() {
+    if (scores.some(s => s >= rounds)) return;
+
+    currentRound++;
+    createInputs();
+    updateRoundInfo();
+    document.getElementById("result").innerText = "";
+}
+
+// Update round info text
+function updateRoundInfo() {
+    document.getElementById("roundInfo").innerText = `Round ${currentRound}`;
+}
+
+// Disable all inputs and buttons after game ends
+function disableGame() {
+    document.querySelectorAll("input, button").forEach(el => el.disabled = true);
+}
+</script>
+
+</body>
+</html>
